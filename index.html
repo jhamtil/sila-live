@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SILA Live</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
 <style>
   :root {
     --bg: #f4f5f7; --card: #ffffff; --ink: #1d2330; --muted: #6b7385; --line: #d9dde5;
@@ -61,6 +62,9 @@
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
   .stat .v { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .note { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+  .share { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .share input { flex: 1 1 260px; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  .code { font-size: 22px; font-weight: 700; letter-spacing: 3px; font-variant-numeric: tabular-nums; }
   .msg { grid-column: 1 / -1; padding: 12px 14px; border-radius: 10px; background: #fff4e5; color: #8a4b00; display: none; }
   @media (prefers-color-scheme: dark) { .msg { background: #3a2a12; color: #ffd28a; } }
 </style>
@@ -72,12 +76,22 @@
   <span id="mode" class="pill mode">Mode: —</span>
   <span id="setPill" class="pill set hide">Set angle active</span>
   <span class="spacer"></span>
+  <button id="share" class="ghost" disabled>Share live</button>
   <button id="connect">Connect</button>
   <button id="disconnect" class="ghost" disabled>Disconnect</button>
 </header>
 
 <main>
   <div id="msg" class="msg"></div>
+
+  <section id="sharePanel" class="card share hide" aria-live="polite">
+    <div><div class="sub">Sharing live · code</div><div id="shareCode" class="code">—</div></div>
+    <input id="shareLink" readonly aria-label="Viewer link">
+    <button id="copyLink">Copy link</button>
+    <button id="stopShare" class="ghost">Stop sharing</button>
+    <div class="sub" style="flex-basis:100%">Send this link to anyone who should watch. It opens in any browser, no Bluetooth needed.
+      Readings go through a free public relay, so anyone with the code can watch while you share.</div>
+  </section>
 
   <section id="secEye" class="card wide">
     <svg id="eye" viewBox="-110 -125 220 250" aria-label="Bubble level, both axes">
@@ -295,6 +309,7 @@ async function connect() {
     }
     setStatus('Connected: ' + (device.name || 'SILA'), true);
     $('connect').disabled = true; $('disconnect').disabled = false;
+    if (!shareCode) $('share').disabled = false;
     render();
   } catch (err) {
     setStatus('Not connected');
@@ -304,17 +319,88 @@ async function connect() {
 function onDisconnected() {
   setStatus('Disconnected');
   $('connect').disabled = false; $('disconnect').disabled = true;
+  if (!shareCode) $('share').disabled = true;
 }
 $('connect').onclick = connect;
 $('disconnect').onclick = () => { if (device && device.gatt.connected) device.gatt.disconnect(); };
 
-setInterval(() => { $('rate').textContent = device && device.gatt && device.gatt.connected ? st.n : '—'; st.n = 0; }, 1000);
+setInterval(() => { $('rate').textContent = (device && device.gatt && device.gatt.connected) || (watchCode && lastMsg) ? st.n : '—'; st.n = 0; }, 1000);
 // Compass ticks every 22.5 deg on the heading dial
 (() => { const g = $('ticks'); for (let i = 0; i < 16; i++) { const a = i * 22.5 * Math.PI / 180, r1 = i % 4 ? 92 : 86;
   const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
   l.setAttribute('x1', (Math.sin(a) * r1).toFixed(1)); l.setAttribute('y1', (-Math.cos(a) * r1).toFixed(1));
   l.setAttribute('x2', (Math.sin(a) * 100).toFixed(1)); l.setAttribute('y2', (-Math.cos(a) * 100).toFixed(1));
   l.setAttribute('stroke', 'var(--muted)'); l.setAttribute('stroke-width', i % 4 ? 1.5 : 3); g.appendChild(l); } })();
+
+// ---------------------------------------------------------------------------------------------
+// Share live (11/26): the phone connected to the box relays its readings through a free public
+// MQTT relay; viewers open ?watch=CODE in any browser and see the same display a moment later.
+// ---------------------------------------------------------------------------------------------
+const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const TOPIC = code => 'sila-live/v1/' + code;
+let relay = null, shareCode = null, shareTimer = null;
+
+function relayConnect(onConnect, i = 0) {
+  if (!window.mqtt) { showMsg('Live sharing could not load. Check the internet connection and reload.'); return; }
+  if (i >= RELAYS.length) { showMsg('Live sharing could not reach a relay. Check the internet connection and try again.'); return; }
+  const c = mqtt.connect(RELAYS[i], { connectTimeout: 6000, reconnectPeriod: 3000, clean: true });
+  let ok = false;
+  c.on('connect', () => { if (!ok) { ok = true; relay = c; onConnect(c); } });
+  c.on('error', () => { if (!ok) { c.end(true); relayConnect(onConnect, i + 1); } });
+  setTimeout(() => { if (!ok) { c.end(true); relayConnect(onConnect, i + 1); } }, 7000);
+}
+function newCode() {
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), b => A[b % A.length]).join('');
+}
+function startShare() {
+  if (shareCode) return;
+  shareCode = newCode();
+  const link = location.origin + location.pathname + '?watch=' + shareCode;
+  $('shareCode').textContent = shareCode; $('shareLink').value = link;
+  $('sharePanel').classList.remove('hide'); $('share').disabled = true;
+  relayConnect(c => {
+    shareTimer = setInterval(() => {
+      const msg = { p: st.pitch, r: st.roll, y: st.yaw, b: st.bat, m: devMode, ps: setA.pitch, rs: setA.roll,
+                    name: device && device.name || 'SILA', on: !!(device && device.gatt && device.gatt.connected) };
+      c.publish(TOPIC(shareCode), JSON.stringify(msg), { qos: 0, retain: true });
+    }, 200);
+  });
+}
+function stopShare() {
+  clearInterval(shareTimer); shareTimer = null;
+  if (relay && shareCode) relay.publish(TOPIC(shareCode), '', { retain: true }, () => relay.end());
+  relay = null; shareCode = null;
+  $('sharePanel').classList.add('hide'); $('share').disabled = !(device && device.gatt && device.gatt.connected);
+}
+$('share').onclick = startShare;
+$('stopShare').onclick = stopShare;
+$('copyLink').onclick = async () => {
+  const link = $('shareLink').value;
+  try { if (navigator.share) { await navigator.share({ title: 'SILA Live', url: link }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(link); $('copyLink').textContent = 'Copied'; setTimeout(() => $('copyLink').textContent = 'Copy link', 1500); }
+  catch (e) { $('shareLink').select(); }
+};
+
+// Viewer: ?watch=CODE shows someone else's box live (no Bluetooth needed)
+const watchCode = (new URLSearchParams(location.search).get('watch') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+let lastMsg = 0;
+if (watchCode) {
+  for (const id of ['connect', 'disconnect', 'share']) $(id).classList.add('hide');
+  setStatus('Joining ' + watchCode + '…');
+  relayConnect(c => {
+    c.subscribe(TOPIC(watchCode));
+    c.on('message', (t, payload) => {
+      if (!payload.length) { setStatus('Sharing stopped'); lastMsg = 0; return; }
+      let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
+      st.pitch = d.p; st.roll = d.r; st.yaw = d.y; st.bat = d.b; setA.pitch = d.ps || 0; setA.roll = d.rs || 0;
+      if (d.m !== devMode) applyMode(d.m);
+      st.n++; lastMsg = Date.now();
+      setStatus('Watching ' + d.name + (d.on ? ' live' : ' (box disconnected)'), d.on);
+    });
+  });
+  setInterval(() => { if (lastMsg && Date.now() - lastMsg > 3000) setStatus('Waiting for ' + watchCode + '…'); }, 1000);
+}
 
 // Draw loop: glide the smoothed values toward the latest raw ones every frame
 let tPrev = performance.now();
@@ -331,6 +417,7 @@ requestAnimationFrame(frame);
 // ?sim=1 : moves the bubble without a unit (to check the page)
 if (new URLSearchParams(location.search).get('sim') === '1') {
   setStatus('Simulation', true);
+  $('share').disabled = false;   // lets the relay be tested without a unit
   const sm0 = new URLSearchParams(location.search).get('mode');
   applyMode(sm0 === null ? 0 : +sm0);
   if (new URLSearchParams(location.search).get('set') === '1') { setA.roll = 1.19; setA.pitch = 0; }
