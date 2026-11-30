@@ -83,6 +83,9 @@
   .seg button { border: 0; border-radius: 0; background: transparent; color: var(--accent); padding: 7px 12px; }
   .seg button.on { background: var(--accent); color: #fff; }
   .seg button:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .vib { grid-column: 1 / -1; }
+  .vib canvas { width: 100%; height: 90px; display: block; border-radius: 8px; background: var(--bg); }
+  .vib .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
   .msg { grid-column: 1 / -1; padding: 12px 14px; border-radius: 10px; background: #fff4e5; color: #8a4b00; display: none; }
   @media (prefers-color-scheme: dark) { .msg { background: #3a2a12; color: #ffd28a; } }
 </style>
@@ -94,6 +97,7 @@
   <span id="mode" class="pill mode">Mode: —</span>
   <span id="setPill" class="pill set hide">Set angle active</span>
   <span class="spacer"></span>
+  <button id="sndBtn" class="ghost" aria-pressed="false">Page sound: Off</button>
   <button id="setBtn" class="ghost" disabled aria-label="Settings">&#9776; Settings</button>
   <button id="share" class="ghost" disabled>Share live</button>
   <button id="connect">Connect</button>
@@ -190,6 +194,11 @@
     <div class="ends"><span>Left</span><span>Right</span></div>
   </section>
 
+  <section id="secVib" class="card vib">
+    <div class="head"><h2 style="margin:0">Vibration</h2><span id="vibState" class="sub">Vibration pattern for this tilt</span></div>
+    <canvas id="ekg" height="90" aria-label="Vibration trace"></canvas>
+  </section>
+
   <section class="card full">
     <div class="stats">
       <div class="stat"><div class="sub">Battery</div><div id="bat" class="v">—</div></div>
@@ -214,7 +223,7 @@ function applyMode(m) {
   devMode = m;
   $('mode').textContent = 'Mode: ' + (MODES[m] || 'all');
   const all = m <= 0;   // Level, or unknown mode
-  const show = { secEye: all, secEnd: all || m === 1, secSide: all || m === 2, secYaw: m === 3 };
+  const show = { secEye: all, secEnd: all || m === 1, secSide: all || m === 2, secYaw: m === 3, secVib: m !== 3 };
   for (const [id, on] of Object.entries(show)) $(id).classList.toggle('hide', !on);
   $('secEnd').classList.toggle('full', m === 1);
   $('secSide').classList.toggle('full', m === 2);
@@ -384,6 +393,112 @@ setInterval(() => { $('rate').textContent = (device && device.gatt && device.gat
   l.setAttribute('stroke', 'var(--muted)'); l.setAttribute('stroke-width', i % 4 ? 1.5 : 3); g.appendChild(l); } })();
 
 // ---------------------------------------------------------------------------------------------
+// Page sound + vibration trace (11/30): copies what the unit does (firmware audio.c / haptic.c).
+// Both are independent of the unit's sound / vibration / quiet settings (John 11/30): the page plays the tone
+// pattern and draws the vibration pattern for the current tilt; only the Page sound button mutes the page.
+// ---------------------------------------------------------------------------------------------
+const unitCfg = { sound: 1, volume: 1, haptic: 1, quiet: 0, jobsite: 0 };   // defaults until the unit reports
+const DEAD = 1.0;
+function activeAxes() {                       // same axis masking as the unit: Level both, single-axis modes one
+  const p = (devMode <= 0 || devMode === 2) ? Math.abs(st.pitch) : 0;
+  const r = (devMode <= 0 || devMode === 1) ? Math.abs(st.roll) : 0;
+  const worst = Math.max(p, r), signed = p > r ? st.pitch : st.roll;
+  return { p, r, worst, signed, both: p >= DEAD && r >= DEAD, none: devMode === 3 };
+}
+
+// --- sound (Web Audio; starts only from the button, browsers require a tap) ---
+let actx = null, nextT = 0, soundOn = false;
+function beep(t, dur, f0, f1, wave, vol) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = wave; o.frequency.setValueAtTime(f0, t);
+  if (f1 !== f0) o.frequency.linearRampToValueAtTime(f1, t + dur);
+  const ramp = Math.min(0.005, dur / 2);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + ramp);
+  g.gain.setValueAtTime(vol, t + dur - ramp); g.gain.linearRampToValueAtTime(0, t + dur);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.01);
+}
+function soundTick() {
+  if (!soundOn || !actx) return;
+  const now = actx.currentTime;
+  if (nextT < now) nextT = now + 0.02;
+  while (nextT < now + 0.15) {
+    const a = activeAxes();
+    // 11/30 (John): page sound is independent of the unit's sound settings - always the unit's tone pattern,
+    // loudness from the phone / computer volume. Only the Page sound button and heading mode silence it.
+    const vol = 0.5, wave = 'sine';
+    if (a.none) { nextT += 0.1; continue; }
+    if (a.worst < DEAD) { nextT += 0.1; continue; }   // tone mode: silent at level
+    const norm = Math.min(1, Math.max(0, (a.worst - DEAD) / (10 - DEAD)));
+    const period = 1 / (2 + norm * 8), on = period / 2;                   // 2..10 beeps per second
+    const f = a.signed > 0 ? 2000 : 3000;                                 // low tone one way, higher the other
+    beep(nextT, on, f, a.both ? f * 1.6 : f, wave, vol);                  // whoop when both are off
+    nextT += period;
+  }
+}
+$('sndBtn').onclick = async () => {
+  soundOn = !soundOn;
+  if (soundOn) {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); await actx.resume(); nextT = 0; }
+    catch (e) { soundOn = false; showMsg('This browser would not start sound: ' + e.message); }
+  }
+  $('sndBtn').textContent = 'Page sound: ' + (soundOn ? 'On' : 'Off');
+  $('sndBtn').setAttribute('aria-pressed', soundOn ? 'true' : 'false');
+};
+setInterval(soundTick, 25);
+
+// --- vibration trace (EKG style): pulses at the unit's rate, single = one direction, double = the other ---
+const pulses = [];                            // { t (ms), kind: 'soft' | 'med' | 'sharp' | 'buzz' | 'ramp' }
+let lastPulse = 0;
+function hapticTick() {
+  const a = activeAxes(), now = performance.now();
+  // 11/30 (John): independent of the unit's vibration / quiet settings - shows the pulses for the current tilt
+  $('vibState').textContent = a.none ? 'No vibration in heading mode'
+                            : a.worst < DEAD ? 'Level - no pulses' : 'Vibration pattern for this tilt';
+  if (a.none || a.worst < DEAD) return;
+  let kind, interval;
+  if      (a.worst < 2) { kind = 'soft';  interval = 800; }
+  else if (a.worst < 4) { kind = 'med';   interval = 400; }
+  else if (a.worst < 7) { kind = 'sharp'; interval = 200; }
+  else                  { kind = 'buzz';  interval = 100; }
+  if (a.both) { kind = 'ramp'; interval = Math.max(interval, 250); }
+  if (now - lastPulse < interval) return;
+  lastPulse = now;
+  pulses.push({ t: now, kind });
+  if (a.signed > 0) pulses.push({ t: now + 80, kind });                  // double pulse = positive direction
+  while (pulses.length > 200) pulses.shift();
+}
+setInterval(hapticTick, 50);
+function drawEkg() {
+  const cv = $('ekg'); if (!cv || cv.offsetParent === null) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = 90;
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.documentElement), mid = H / 2, PX = 140 / 1000;   // 140 px per second
+  c.strokeStyle = css.getPropertyValue('--line'); c.lineWidth = 1;
+  for (let x = W; x > 0; x -= 70) { c.beginPath(); c.moveTo(x, 6); c.lineTo(x, H - 6); c.stroke(); }   // 0.5 s grid
+  const now = performance.now(), a = activeAxes();
+  const pts = [[W, mid], [0, mid]];
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const pu = pulses[i], x = W - (now - pu.t) * PX;
+    if (x < -40) break;
+    if (x > W) continue;
+    const A = { soft: 0.35, med: 0.6, sharp: 0.85, buzz: 1, ramp: 1 }[pu.kind] * (mid - 6);
+    if (pu.kind === 'ramp') {                 // rising zigzag (the whoop)
+      for (let k = 0; k <= 8; k++) pts.push([x - 4 * k, mid + (k % 2 ? 1 : -1) * A * (1 - k / 8)]);
+    } else if (pu.kind === 'buzz') {
+      for (let k = 0; k <= 6; k++) pts.push([x - 3 * k, mid + (k % 2 ? 1 : -1) * A * 0.8]);
+    } else {                                  // heartbeat-like spike
+      pts.push([x + 6, mid], [x + 3, mid + 0.3 * A], [x, mid - A], [x - 3, mid + 0.5 * A], [x - 6, mid]);
+    }
+  }
+  pts.sort((p1, p2) => p2[0] - p1[0]);
+  c.strokeStyle = bubbleColor(a.worst); c.lineWidth = 2; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts) c.lineTo(x, y);
+  c.stroke();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Settings (11/30): char 09 read/notify = [sound, volume, vibration, quiet, top swap, mode];
 // write [cmd, value]: 1 sound, 2 volume, 3 vibration, 4 quiet, 5 top swap, 6 clear set angle, 7 mode, 8 set here (= ZERO),
 // 9 sound style (0 clean, 1 jobsite)
@@ -391,6 +506,8 @@ setInterval(() => { $('rate').textContent = (device && device.gatt && device.gat
 let cfgChar = null;
 const CFG_INDEX = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 7: 5, 9: 6 };   // cmd -> byte in the settings value (9 = sound style, 11/30)
 function showCfg(dv) {
+  unitCfg.sound = dv.getUint8(0); unitCfg.volume = dv.getUint8(1); unitCfg.haptic = dv.getUint8(2);
+  unitCfg.quiet = dv.getUint8(3); unitCfg.jobsite = dv.byteLength > 6 ? dv.getUint8(6) : 0;
   const quiet = dv.getUint8(3) === 1;
   for (const seg of document.querySelectorAll('.seg')) {
     const cmd = +seg.dataset.cmd, idx = CFG_INDEX[cmd];
@@ -455,6 +572,7 @@ function startShare() {
   relayConnect(c => {
     shareTimer = setInterval(() => {
       const msg = { p: st.pitch, r: st.roll, y: st.yaw, b: st.bat, m: devMode, ps: setA.pitch, rs: setA.roll,
+                    s: unitCfg.sound, v: unitCfg.volume, h: unitCfg.haptic, q: unitCfg.quiet, j: unitCfg.jobsite,
                     name: device && device.name || 'SILA', on: !!(device && device.gatt && device.gatt.connected) };
       c.publish(TOPIC(shareCode), JSON.stringify(msg), { qos: 0, retain: true });
     }, 200);
@@ -488,6 +606,7 @@ if (watchCode) {
       let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
       st.pitch = d.p; st.roll = d.r; st.yaw = d.y; st.bat = d.b; setA.pitch = d.ps || 0; setA.roll = d.rs || 0;
       if (d.m !== devMode) applyMode(d.m);
+      if (d.s !== undefined) Object.assign(unitCfg, { sound: d.s, volume: d.v, haptic: d.h, quiet: d.q, jobsite: d.j });
       st.n++; lastMsg = Date.now();
       setStatus('Watching ' + d.name + (d.on ? ' live' : ' (box disconnected)'), d.on);
     });
@@ -503,6 +622,7 @@ function frame(t) {
   for (const key of ['pitch', 'roll', 'yaw']) sm[key] += (st[key] - sm[key]) * k;
   sm.bat = st.bat;
   render();
+  drawEkg();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
