@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SILA Live</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --ink: #1d2330; --muted: #6b7385; --line: #d9dde5;
+    --ok: #1f9d55; --warn: #d97706; --bad: #d64545; --accent: #2563eb; --vial: #e8f3d6; --bubble: #9fd36b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12151c; --card: #1b2029; --ink: #e8ebf1; --muted: #9aa3b5; --line: #2c3342;
+      --vial: #22311a; --bubble: #8cc95a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+           padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .5px; }
+  .pill { padding: 3px 10px; border-radius: 999px; font-size: 13px; background: var(--line); color: var(--muted); }
+  .pill.on { background: var(--ok); color: #fff; }
+  .pill.mode { background: var(--accent); color: #fff; font-weight: 600; }
+  .pill.set { background: #7c3aed; color: #fff; font-weight: 600; }
+  .setline { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: rgba(124,58,237,.12); color: var(--ink); font-size: 14px; }
+  .hide { display: none !important; }
+  .full { grid-column: 1 / -1; }
+  .full .big { font-size: 72px; }
+  .full .vial { height: 64px; border-radius: 32px; }
+  .full .vial .bub { top: 9px; height: 42px; width: 90px; border-radius: 21px; }
+  .full .vial .mark:nth-child(1) { left: calc(50% - 56px) !important; }
+  .full .vial .mark:nth-child(2) { left: calc(50% + 54px) !important; }
+  .spacer { flex: 1; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--accent);
+           background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; gap: 16px;
+         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .card h2 { font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: .8px;
+             color: var(--muted); margin: 0 0 10px; }
+  .big { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .sub { color: var(--muted); font-size: 14px; }
+  .dir { font-size: 18px; font-weight: 600; margin-top: 4px; }
+  .dir.level { color: var(--ok); } .dir.off { color: var(--bad); }
+  .vial { position: relative; height: 46px; border-radius: 23px; background: var(--vial);
+          border: 2px solid var(--line); margin: 14px 0 6px; overflow: hidden; }
+  .vial .mark { position: absolute; top: 6px; bottom: 6px; width: 2px; background: var(--muted); opacity: .6; }
+  .vial .bub { position: absolute; top: 6px; width: 70px; height: 30px; border-radius: 15px;
+               background: var(--bubble); box-shadow: inset 0 -4px 8px rgba(0,0,0,.18), 0 0 0 2px rgba(255,255,255,.35);
+               }
+  .ends { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  .wide { grid-column: 1 / -1; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: center; }
+  @media (max-width: 760px) { .wide { grid-template-columns: minmax(0, 1fr); } }
+  svg { width: 100%; max-width: 300px; display: block; margin: 0 auto; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+  .stat .v { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .note { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+  .msg { grid-column: 1 / -1; padding: 12px 14px; border-radius: 10px; background: #fff4e5; color: #8a4b00; display: none; }
+  @media (prefers-color-scheme: dark) { .msg { background: #3a2a12; color: #ffd28a; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SILA Live</h1>
+  <span id="status" class="pill">Not connected</span>
+  <span id="mode" class="pill mode">Mode: —</span>
+  <span id="setPill" class="pill set hide">Set angle active</span>
+  <span class="spacer"></span>
+  <button id="connect">Connect</button>
+  <button id="disconnect" class="ghost" disabled>Disconnect</button>
+</header>
+
+<main>
+  <div id="msg" class="msg"></div>
+
+  <section id="secEye" class="card wide">
+    <svg id="eye" viewBox="-110 -125 220 250" aria-label="Bubble level, both axes">
+      <circle r="100" fill="var(--vial)" stroke="var(--line)" stroke-width="3"/>
+      <circle r="50" fill="none" stroke="var(--muted)" stroke-opacity=".35" stroke-width="1.5"/>
+      <circle r="10" fill="none" stroke="var(--muted)" stroke-opacity=".8" stroke-width="2"/>
+      <line x1="-100" y1="0" x2="100" y2="0" stroke="var(--muted)" stroke-opacity=".25"/>
+      <line x1="0" y1="-100" x2="0" y2="100" stroke="var(--muted)" stroke-opacity=".25"/>
+      <circle id="dot" r="14" fill="var(--bubble)" stroke="#fff" stroke-opacity=".5" stroke-width="2"/>
+      <text x="0" y="-108" text-anchor="middle" font-size="11" fill="var(--muted)">FAR END</text>
+      <text x="0" y="120" text-anchor="middle" font-size="11" fill="var(--muted)">THIS END (end panel)</text>
+      <text x="-104" y="4" text-anchor="end" font-size="11" fill="var(--muted)">L</text>
+      <text x="104" y="4" font-size="11" fill="var(--muted)">R</text>
+    </svg>
+    <div>
+      <h2>Overall</h2>
+      <div id="overall" class="dir">—</div>
+      <div class="sub">Rings: 1° (centre) and 5°; edge = 10°. The bubble moves toward the high side, like a real level.</div>
+    </div>
+  </section>
+
+  <section id="secYaw" class="card full hide">
+    <h2>Yaw (rotation from where ZERO was pressed)</h2>
+    <div style="display:flex; gap:24px; align-items:center; flex-wrap:wrap">
+      <svg viewBox="-110 -110 220 220" style="max-width:220px" aria-label="Yaw dial">
+        <circle r="100" fill="var(--vial)" stroke="var(--line)" stroke-width="3"/>
+        <line x1="0" y1="-100" x2="0" y2="-84" stroke="var(--muted)" stroke-width="3"/>
+        <line id="needle" x1="0" y1="0" x2="0" y2="-86" stroke="var(--accent)" stroke-width="6" stroke-linecap="round"/>
+        <circle r="8" fill="var(--accent)"/>
+      </svg>
+      <div><div id="yawBig" class="big">—</div><div id="yawDir" class="dir">&nbsp;</div></div>
+    </div>
+  </section>
+
+  <section id="secEnd" class="card">
+    <h2>End to end</h2>
+    <div id="eVal" class="big">—</div>
+    <div id="eSlope" class="sub">&nbsp;</div>
+    <div id="eDir" class="dir">&nbsp;</div>
+    <div id="eSet" class="setline hide"></div>
+    <div class="vial"><div class="mark" style="left:calc(50% - 46px)"></div><div class="mark" style="left:calc(50% + 44px)"></div><div id="eBub" class="bub"></div></div>
+    <div class="ends"><span>This end</span><span>Far end</span></div>
+  </section>
+
+  <section id="secSide" class="card">
+    <h2>Side to side</h2>
+    <div id="sVal" class="big">—</div>
+    <div id="sSlope" class="sub">&nbsp;</div>
+    <div id="sDir" class="dir">&nbsp;</div>
+    <div id="sSet" class="setline hide"></div>
+    <div class="vial"><div class="mark" style="left:calc(50% - 46px)"></div><div class="mark" style="left:calc(50% + 44px)"></div><div id="sBub" class="bub"></div></div>
+    <div class="ends"><span>Left</span><span>Right</span></div>
+  </section>
+
+  <section class="card full">
+    <div class="stats">
+      <div class="stat"><div class="sub">Battery</div><div id="bat" class="v">—</div></div>
+      <div class="stat"><div class="sub">Yaw (rotation)</div><div id="yaw" class="v">—</div></div>
+      <div class="stat"><div class="sub">Updates / s</div><div id="rate" class="v">—</div></div>
+    </div>
+  </section>
+
+  <div class="note">Left / right as seen looking at the end panel from outside. Level = within 1° (same as the unit's green LED).
+    Slope shown as rise per foot. Works in Chrome or Edge on Windows, Mac and Android (not iPhone).</div>
+</main>
+
+<script>
+// SILA Attitude Service (firmware ble_transport.c): 7A494C41-00NN-0000-0000-000000000000
+const U = nn => `7a494c41-00${nn}-0000-0000-000000000000`;
+const SVC = U('01'), CH = { pitch: U('02'), roll: U('03'), yaw: U('04'), bat: U('05'), flags: U('06'), mode: U('07'), set: U('08') };
+// Device mode from the unit (char 07, firmware 11/26+): 0 Level, 1 end to end (Plumb), 2 side to side (Slope), 3 yaw
+const MODES = ['Level', 'End to end', 'Side to side', 'Yaw'];
+let devMode = -1;   // -1 = unit does not send its mode (older firmware): show everything
+function applyMode(m) {
+  devMode = m;
+  $('mode').textContent = 'Mode: ' + (MODES[m] || 'all');
+  const all = m <= 0;   // Level, or unknown mode
+  const show = { secEye: all, secEnd: all || m === 1, secSide: all || m === 2, secYaw: m === 3 };
+  for (const [id, on] of Object.entries(show)) $(id).classList.toggle('hide', !on);
+  $('secEnd').classList.toggle('full', m === 1);
+  $('secSide').classList.toggle('full', m === 2);
+  render();
+}
+// Box axes, same as firmware config.h: end-to-end = roll (+ = this end high), side-to-side = -pitch (+ = right high)
+const END_FROM = s => +1 * s.roll;
+const SIDE_FROM = s => -1 * s.pitch;
+const LEVEL_DEG = 1.0, FULL_DEG = 10.0;
+
+const st = { pitch: 0, roll: 0, yaw: 0, bat: 0, n: 0 };   // raw values from the unit (10 per second)
+// Smoothing: the display glides toward the raw values with a time constant of SMOOTH_S seconds
+// (larger = calmer but slower). sm holds the smoothed values that are drawn.
+const SMOOTH_S = 0.35;
+const sm = { pitch: 0, roll: 0, yaw: 0, bat: 0 };
+const setA = { pitch: 0, roll: 0 };   // set angle from the unit (ZERO), char 08; readings are relative to it
+let device = null, last = 0;
+const $ = id => document.getElementById(id);
+
+function showMsg(t) { const m = $('msg'); m.textContent = t; m.style.display = t ? 'block' : 'none'; }
+function setStatus(t, on) { $('status').textContent = t; $('status').className = 'pill' + (on ? ' on' : ''); }
+
+function slopeText(deg) {
+  const inPerFt = Math.tan(Math.abs(deg) * Math.PI / 180) * 12;
+  return `${inPerFt.toFixed(2)} in per ft  ·  ${(Math.tan(Math.abs(deg) * Math.PI / 180) * 100).toFixed(1)} %`;
+}
+// Bubble colour by angle (11/26): green when level, then lime -> yellow -> orange -> red as the tilt grows
+// (stops line up with the unit's blink / vibration steps at 1, 2, 4 and 7 degrees)
+const STOPS = [[0, [31, 157, 85]], [1, [132, 204, 22]], [2, [234, 179, 8]], [4, [249, 115, 22]], [7, [220, 38, 38]]];
+function bubbleColor(deg) {
+  const a = Math.abs(deg);
+  if (a < LEVEL_DEG) return 'rgb(31,157,85)';
+  for (let i = 1; i < STOPS.length; i++) {
+    const [d1, c1] = STOPS[i - 1], [d2, c2] = STOPS[i];
+    if (a <= d2) {
+      const f = (a - d1) / (d2 - d1);
+      return `rgb(${c1.map((c, j) => Math.round(c + (c2[j] - c) * f)).join(',')})`;
+    }
+  }
+  return 'rgb(220,38,38)';
+}
+function vial(id, v) {            // bubble toward the high side: + = right end of the vial
+  const el = $(id), w = el.parentElement.clientWidth - el.offsetWidth - 12;
+  const k = Math.max(-1, Math.min(1, v / FULL_DEG));
+  el.style.left = (6 + (w / 2) * (1 + k)) + 'px';
+  el.style.background = bubbleColor(v);
+}
+function setLine(id, set, trueDeg, words) {
+  const el = $(id);
+  if (Math.abs(set) < 0.05) { el.classList.add('hide'); return; }
+  el.classList.remove('hide');
+  const ipf = Math.tan(Math.abs(set) * Math.PI / 180) * 12;
+  el.textContent = `Set angle ${Math.abs(set).toFixed(1)}° (${ipf.toFixed(2)} in/ft, ${set > 0 ? words[0] : words[1]})  ·  true angle ${Math.abs(trueDeg).toFixed(1)}°`;
+}
+function render() {
+  const e = END_FROM(sm), s = SIDE_FROM(sm);
+  $('eVal').textContent = Math.abs(e).toFixed(1) + '°';
+  $('sVal').textContent = Math.abs(s).toFixed(1) + '°';
+  $('eSlope').textContent = slopeText(e);
+  $('sSlope').textContent = slopeText(s);
+  const eLvl = Math.abs(e) < LEVEL_DEG, sLvl = Math.abs(s) < LEVEL_DEG;
+  $('eDir').textContent = eLvl ? 'Level' : (e > 0 ? 'This end high' : 'Far end high');
+  $('eDir').className = 'dir ' + (eLvl ? 'level' : 'off');
+  $('sDir').textContent = sLvl ? 'Level' : (s > 0 ? 'Right side high' : 'Left side high');
+  $('sDir').className = 'dir ' + (sLvl ? 'level' : 'off');
+  vial('eBub', -e);               // this end high -> bubble toward "This end" (left)
+  vial('sBub', s);                // right high -> bubble right
+  // bullseye: x = side (right high -> right), y = end (this end high -> down toward "THIS END")
+  const r = Math.hypot(s, e), k = r > FULL_DEG ? FULL_DEG / r : 1;
+  $('dot').setAttribute('cx', (s * k / FULL_DEG * 86).toFixed(1));
+  $('dot').setAttribute('cy', (e * k / FULL_DEG * 86).toFixed(1));
+  $('dot').setAttribute('fill', bubbleColor(Math.max(Math.abs(e), Math.abs(s))));
+  $('overall').textContent = eLvl && sLvl ? 'Level both ways' : 'Off level';
+  $('overall').className = 'dir ' + (eLvl && sLvl ? 'level' : 'off');
+  $('yaw').textContent = sm.yaw.toFixed(1) + '°';
+  // Set angle (ZERO on the unit): readings above are relative to it; show the set angle and the true angle
+  const eS = END_FROM(setA), sS = SIDE_FROM(setA);
+  setLine('eSet', eS, e + eS, ['This end high', 'Far end high']);
+  setLine('sSet', sS, s + sS, ['Right side high', 'Left side high']);
+  $('setPill').classList.toggle('hide', Math.abs(eS) < 0.05 && Math.abs(sS) < 0.05);
+  $('yawBig').textContent = Math.abs(sm.yaw).toFixed(1) + '°';
+  $('yawDir').textContent = Math.abs(sm.yaw) < LEVEL_DEG ? 'On start line' : (sm.yaw > 0 ? 'Turned one way (+)' : 'Turned the other way (−)');
+  $('needle').setAttribute('transform', `rotate(${(-sm.yaw).toFixed(1)})`);
+  $('bat').textContent = st.bat ? (st.bat / 1000).toFixed(2) + ' V' : '—';
+}
+
+async function connect() {
+  showMsg('');
+  if (!navigator.bluetooth) {
+    showMsg(window.isSecureContext
+      ? 'This browser has no Bluetooth support. Use Chrome or Edge on Windows, Mac or Android.'
+      : 'Bluetooth needs a secure page. Double-click start_demo.bat in this folder, or open it from https.');
+    return;
+  }
+  try {
+    setStatus('Choosing…');
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'SILA' }], optionalServices: [SVC] });
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    setStatus('Connecting…');
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    for (const [key, uuid] of Object.entries(CH)) {
+      if (key === 'flags') continue;
+      if (key === 'set') {
+        try {
+          const c = await svc.getCharacteristic(uuid);
+          const rd = dv => { setA.pitch = dv.getFloat32(0, true); setA.roll = dv.getFloat32(4, true); };
+          rd(await c.readValue());
+          c.addEventListener('characteristicvaluechanged', ev => rd(ev.target.value));
+          await c.startNotifications();
+        } catch (e) { /* older firmware: no set angle */ }
+        continue;
+      }
+      if (key === 'mode') {
+        try {
+          const c = await svc.getCharacteristic(uuid);
+          applyMode((await c.readValue()).getUint8(0));
+          c.addEventListener('characteristicvaluechanged', ev => { const m = ev.target.value.getUint8(0); if (m !== devMode) applyMode(m); });
+          await c.startNotifications();
+        } catch (e) { applyMode(-1); }
+        continue;
+      }
+      const c = await svc.getCharacteristic(uuid);
+      const read = dv => key === 'bat' ? dv.getUint32(0, true) : dv.getFloat32(0, true);
+      st[key] = sm[key] = read(await c.readValue());
+      c.addEventListener('characteristicvaluechanged', ev => { st[key] = read(ev.target.value); if (key === 'pitch') st.n++; });
+      await c.startNotifications();
+    }
+    setStatus('Connected: ' + (device.name || 'SILA'), true);
+    $('connect').disabled = true; $('disconnect').disabled = false;
+    render();
+  } catch (err) {
+    setStatus('Not connected');
+    if (err.name !== 'NotFoundError') showMsg('Could not connect: ' + err.message);
+  }
+}
+function onDisconnected() {
+  setStatus('Disconnected');
+  $('connect').disabled = false; $('disconnect').disabled = true;
+}
+$('connect').onclick = connect;
+$('disconnect').onclick = () => { if (device && device.gatt.connected) device.gatt.disconnect(); };
+
+setInterval(() => { $('rate').textContent = device && device.gatt && device.gatt.connected ? st.n : '—'; st.n = 0; }, 1000);
+// Draw loop: glide the smoothed values toward the latest raw ones every frame
+let tPrev = performance.now();
+function frame(t) {
+  const k = 1 - Math.exp(-Math.min(0.1, (t - tPrev) / 1000) / SMOOTH_S);
+  tPrev = t;
+  for (const key of ['pitch', 'roll', 'yaw']) sm[key] += (st[key] - sm[key]) * k;
+  sm.bat = st.bat;
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ?sim=1 : moves the bubble without a unit (to check the page)
+if (new URLSearchParams(location.search).get('sim') === '1') {
+  setStatus('Simulation', true);
+  const sm0 = new URLSearchParams(location.search).get('mode');
+  applyMode(sm0 === null ? 0 : +sm0);
+  if (new URLSearchParams(location.search).get('set') === '1') { setA.roll = 1.19; setA.pitch = 0; }
+  setInterval(() => { const t = Date.now() / 1000; st.roll = 6 * Math.sin(t / 3); st.pitch = 4 * Math.cos(t / 4.3);
+                      st.roll += (Math.random() - .5) * .6; st.pitch += (Math.random() - .5) * .6;   // jitter like the unit
+                      st.yaw = (t * 5) % 360 - 180; st.bat = 3920; st.n++; }, 100);
+}
+</script>
+</body>
+</html>
