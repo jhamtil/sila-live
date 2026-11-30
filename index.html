@@ -65,6 +65,24 @@
   .share { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   .share input { flex: 1 1 260px; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   .code { font-size: 22px; font-weight: 700; letter-spacing: 3px; font-variant-numeric: tabular-nums; }
+  /* Settings menu (11/30): slides in from the right over the page, so the level display stays full size */
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 100%); z-index: 30; overflow-y: auto;
+            display: grid; align-content: start; gap: 14px; background: var(--card); border-left: 1px solid var(--line);
+            box-shadow: -8px 0 24px rgba(0,0,0,.18); transform: translateX(105%); transition: transform .2s ease;
+            padding: calc(16px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 24px 16px; }
+  .drawer.open { transform: none; }
+  .drawer .top { display: flex; align-items: center; justify-content: space-between; }
+  .backdrop { position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.35); }
+  .drawer .row { flex-direction: column; align-items: flex-start; gap: 6px; }
+  @media (prefers-reduced-motion: reduce) { .drawer { transition: none; } }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .row .lbl { min-width: 130px; font-weight: 600; }
+  .row.muted .seg { opacity: .4; }
+  .row .why { color: var(--muted); font-size: 13px; }
+  .seg { display: inline-flex; border: 1px solid var(--accent); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
+  .seg button { border: 0; border-radius: 0; background: transparent; color: var(--accent); padding: 7px 12px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .seg button:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .msg { grid-column: 1 / -1; padding: 12px 14px; border-radius: 10px; background: #fff4e5; color: #8a4b00; display: none; }
   @media (prefers-color-scheme: dark) { .msg { background: #3a2a12; color: #ffd28a; } }
 </style>
@@ -76,6 +94,7 @@
   <span id="mode" class="pill mode">Mode: —</span>
   <span id="setPill" class="pill set hide">Set angle active</span>
   <span class="spacer"></span>
+  <button id="setBtn" class="ghost" disabled aria-label="Settings">&#9776; Settings</button>
   <button id="share" class="ghost" disabled>Share live</button>
   <button id="connect">Connect</button>
   <button id="disconnect" class="ghost" disabled>Disconnect</button>
@@ -83,6 +102,27 @@
 
 <main>
   <div id="msg" class="msg"></div>
+
+  <div id="backdrop" class="backdrop hide"></div>
+  <section id="setPanel" class="drawer" aria-label="Unit settings" aria-hidden="true">
+    <div class="top"><h2 style="margin:0">Settings</h2><button id="closeSet" class="ghost" aria-label="Close settings">Close</button></div>
+    <div class="sub">Saved in the unit.</div>
+    <div class="row"><span class="lbl">Mode</span><span class="seg" data-cmd="7">
+      <button data-v="0">Level</button><button data-v="1">End to end</button><button data-v="2">Side to side</button><button data-v="3">Heading</button></span></div>
+    <div class="row q"><span class="lbl">Sound</span><span class="seg" data-cmd="1">
+      <button data-v="0">Off</button><button data-v="1">Tone</button><button data-v="2">Click</button></span><span class="why hide">Muted by quiet mode</span></div>
+    <div class="row q"><span class="lbl">Sound style</span><span class="seg" data-cmd="9">
+      <button data-v="0">Clean</button><button data-v="1">Jobsite (harsh, cuts through noise)</button></span><span class="why hide">Muted by quiet mode</span></div>
+    <div class="row q"><span class="lbl">Volume</span><span class="seg" data-cmd="2">
+      <button data-v="0">Low</button><button data-v="1">Medium</button><button data-v="2">High</button></span><span class="why hide">Muted by quiet mode</span></div>
+    <div class="row q"><span class="lbl">Vibration</span><span class="seg" data-cmd="3">
+      <button data-v="0">Off</button><button data-v="1">On</button></span><span class="why hide">Off while quiet mode is on</span></div>
+    <div class="row"><span class="lbl">Quiet mode</span><span class="seg" data-cmd="4">
+      <button data-v="0">Off</button><button data-v="1">On</button></span></div>
+    <div class="row"><span class="lbl">Top panel</span><span class="seg" data-cmd="5">
+      <button data-v="0">Normal</button><button data-v="1">Swapped</button></span></div>
+    <div class="row"><span class="lbl">Set angle / zero</span><button id="zeroHere">Set here (same as ZERO)</button><button id="clearSet" class="ghost">Clear (back to true level)</button></div>
+  </section>
 
   <section id="sharePanel" class="card share hide" aria-live="polite">
     <div><div class="sub">Sharing live · code</div><div id="shareCode" class="code">—</div></div>
@@ -165,7 +205,7 @@
 <script>
 // SILA Attitude Service (firmware ble_transport.c): 7A494C41-00NN-0000-0000-000000000000
 const U = nn => `7a494c41-00${nn}-0000-0000-000000000000`;
-const SVC = U('01'), CH = { pitch: U('02'), roll: U('03'), yaw: U('04'), bat: U('05'), flags: U('06'), mode: U('07'), set: U('08') };
+const SVC = U('01'), CH = { pitch: U('02'), roll: U('03'), yaw: U('04'), bat: U('05'), flags: U('06'), mode: U('07'), set: U('08'), cfg: U('09') };
 // Device mode from the unit (char 07, firmware 11/26+): 0 Level, 1 end to end (Plumb), 2 side to side (Slope), 3 yaw
 const MODES = ['Level', 'End to end', 'Side to side', 'Heading'];
 const POINTS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
@@ -282,6 +322,16 @@ async function connect() {
     const svc = await server.getPrimaryService(SVC);
     for (const [key, uuid] of Object.entries(CH)) {
       if (key === 'flags') continue;
+      if (key === 'cfg') {
+        try {
+          const c = await svc.getCharacteristic(uuid);
+          showCfg(await c.readValue());
+          c.addEventListener('characteristicvaluechanged', ev => showCfg(ev.target.value));
+          await c.startNotifications();
+          cfgChar = c; $('setBtn').disabled = false;
+        } catch (e) { /* older firmware: no settings */ }
+        continue;
+      }
       if (key === 'set') {
         try {
           const c = await svc.getCharacteristic(uuid);
@@ -318,6 +368,7 @@ async function connect() {
 }
 function onDisconnected() {
   setStatus('Disconnected');
+  cfgChar = null; $('setBtn').disabled = true; openSettings(false);
   $('connect').disabled = false; $('disconnect').disabled = true;
   if (!shareCode) $('share').disabled = true;
 }
@@ -331,6 +382,48 @@ setInterval(() => { $('rate').textContent = (device && device.gatt && device.gat
   l.setAttribute('x1', (Math.sin(a) * r1).toFixed(1)); l.setAttribute('y1', (-Math.cos(a) * r1).toFixed(1));
   l.setAttribute('x2', (Math.sin(a) * 100).toFixed(1)); l.setAttribute('y2', (-Math.cos(a) * 100).toFixed(1));
   l.setAttribute('stroke', 'var(--muted)'); l.setAttribute('stroke-width', i % 4 ? 1.5 : 3); g.appendChild(l); } })();
+
+// ---------------------------------------------------------------------------------------------
+// Settings (11/30): char 09 read/notify = [sound, volume, vibration, quiet, top swap, mode];
+// write [cmd, value]: 1 sound, 2 volume, 3 vibration, 4 quiet, 5 top swap, 6 clear set angle, 7 mode, 8 set here (= ZERO),
+// 9 sound style (0 clean, 1 jobsite)
+// ---------------------------------------------------------------------------------------------
+let cfgChar = null;
+const CFG_INDEX = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 7: 5, 9: 6 };   // cmd -> byte in the settings value (9 = sound style, 11/30)
+function showCfg(dv) {
+  const quiet = dv.getUint8(3) === 1;
+  for (const seg of document.querySelectorAll('.seg')) {
+    const cmd = +seg.dataset.cmd, idx = CFG_INDEX[cmd];
+    if (idx >= dv.byteLength) { seg.closest('.row').classList.add('hide'); continue; }   // older firmware
+    seg.closest('.row').classList.remove('hide');
+    const v = dv.getUint8(idx);
+    // While quiet mode is on, sound/volume/vibration rows are greyed out; vibration shows no choice
+    for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', +b.dataset.v === v && !(quiet && cmd === 3));
+  }
+  for (const r of document.querySelectorAll('.row.q')) {
+    r.classList.toggle('muted', quiet);
+    r.querySelector('.why').classList.toggle('hide', !quiet);
+    for (const b of r.querySelectorAll('button')) b.disabled = quiet;
+  }
+}
+async function sendCmd(cmd, val) {
+  if (!cfgChar) return;
+  try { await cfgChar.writeValueWithResponse(new Uint8Array([cmd, val])); }
+  catch (e) { showMsg('The unit did not take that setting: ' + e.message); }
+}
+for (const seg of document.querySelectorAll('.seg'))
+  for (const b of seg.querySelectorAll('button')) b.onclick = () => sendCmd(+seg.dataset.cmd, +b.dataset.v);
+$('clearSet').onclick = () => sendCmd(6, 0);
+$('zeroHere').onclick = () => sendCmd(8, 0);
+function openSettings(open) {
+  $('setPanel').classList.toggle('open', open);
+  $('setPanel').setAttribute('aria-hidden', open ? 'false' : 'true');
+  $('backdrop').classList.toggle('hide', !open);
+}
+$('setBtn').onclick = () => openSettings(!$('setPanel').classList.contains('open'));
+$('closeSet').onclick = () => openSettings(false);
+$('backdrop').onclick = () => openSettings(false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') openSettings(false); });
 
 // ---------------------------------------------------------------------------------------------
 // Share live (11/26): the phone connected to the box relays its readings through a free public
@@ -386,7 +479,7 @@ $('copyLink').onclick = async () => {
 const watchCode = (new URLSearchParams(location.search).get('watch') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 let lastMsg = 0;
 if (watchCode) {
-  for (const id of ['connect', 'disconnect', 'share']) $(id).classList.add('hide');
+  for (const id of ['connect', 'disconnect', 'share', 'setBtn']) $(id).classList.add('hide');
   setStatus('Joining ' + watchCode + '…');
   relayConnect(c => {
     c.subscribe(TOPIC(watchCode));
